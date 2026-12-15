@@ -661,6 +661,7 @@ func (provider *OpenRouterProvider) ImageGeneration(ctx *schemas.BifrostContext,
 	}
 
 	response := openRouterResponse.ToBifrostImageGenerationResponse()
+	response.ID = generationID(providerResponseHeaders)
 	response.ExtraFields.Latency = latency.Milliseconds()
 	response.ExtraFields.ProviderResponseHeaders = providerResponseHeaders
 	if sendBackRawRequest {

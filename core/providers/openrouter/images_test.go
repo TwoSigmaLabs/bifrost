@@ -490,6 +490,96 @@ func TestImageGeneration_InputImageNormalisation(t *testing.T) {
 	}
 }
 
+// TestImageGeneration_SizeMapping pins how Bifrost's size becomes OpenRouter's size field, which
+// takes a resolution tier or explicit pixels and has no "auto".
+func TestImageGeneration_SizeMapping(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size *string
+		want any // nil means the field must be absent
+	}{
+		{"unset", nil, nil},
+		{"empty", schemas.Ptr(""), nil},
+		{"auto is left to the model", schemas.Ptr("auto"), nil},
+		{"auto in any case", schemas.Ptr(" AUTO "), nil},
+		{"tier 512", schemas.Ptr("512"), "512"},
+		{"tier 1K", schemas.Ptr("1K"), "1K"},
+		{"tier lower case", schemas.Ptr("2k"), "2K"},
+		{"fractional tier", schemas.Ptr("1.5k"), "1.5K"},
+		{"pixels", schemas.Ptr("1024x1024"), "1024x1024"},
+		{"pixels upper case separator", schemas.Ptr("1792X1024"), "1792x1024"},
+		{"surrounding space", schemas.Ptr(" 4K "), "4K"},
+		{"unknown value is sent as given", schemas.Ptr("huge"), "huge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []capturedImageCall
+			server := imageServer(t, http.StatusOK, imageB64ResponseBody, &calls)
+			_, bifrostErr := newImageTestProvider(server.URL).ImageGeneration(imageTestContext(), imageTestKey,
+				newImageRequest(fluxModel, &schemas.ImageGenerationParameters{Size: tc.size}))
+			if bifrostErr != nil {
+				t.Fatalf("unexpected error: %v", bifrostErr.Error.Message)
+			}
+			got, sent := calls[0].body["size"]
+			if tc.want == nil {
+				if sent {
+					t.Errorf("size must be omitted, got %v", got)
+				}
+				return
+			}
+			if got != tc.want {
+				t.Errorf("size: got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestImageGeneration_GenerationIDFromHeader checks that the response id comes from the
+// x-generation-id header, since OpenRouter's images body has none, and that the documented
+// example response maps as expected.
+func TestImageGeneration_GenerationIDFromHeader(t *testing.T) {
+	const docsExample = `{"created":1748372400,"data":[{"media_type":"image/png","url":"https://storage.example.com/v1/x"}],"expires_at":1748458800,"usage":{"completion_tokens":4175,"cost":0.04,"prompt_tokens":0,"total_tokens":4175}}`
+
+	for name, header := range map[string]string{
+		"canonical":  "X-Generation-Id",
+		"lower case": "x-generation-id",
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header()[header] = []string{"gen-abc123"}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, docsExample)
+			}))
+			t.Cleanup(server.Close)
+
+			resp, bifrostErr := newImageTestProvider(server.URL).ImageGeneration(imageTestContext(), imageTestKey, newImageRequest(fluxModel, nil))
+			if bifrostErr != nil {
+				t.Fatalf("unexpected error: %v", bifrostErr.Error.Message)
+			}
+			if resp.ID != "gen-abc123" {
+				t.Errorf("id not taken from the header: %q", resp.ID)
+			}
+			if len(resp.Data) != 1 || resp.Data[0].URL != "https://storage.example.com/v1/x" || resp.OutputFormat != "png" {
+				t.Errorf("image not mapped: %+v", resp.Data)
+			}
+			if resp.Usage == nil || resp.Usage.OutputTokens != 4175 || resp.Usage.TotalTokens != 4175 || resp.Usage.Cost == nil || resp.Usage.Cost.TotalCost != 0.04 {
+				t.Errorf("usage not mapped: %+v", resp.Usage)
+			}
+		})
+	}
+
+	t.Run("absent header leaves the id empty", func(t *testing.T) {
+		var calls []capturedImageCall
+		server := imageServer(t, http.StatusOK, docsExample, &calls)
+		resp, bifrostErr := newImageTestProvider(server.URL).ImageGeneration(imageTestContext(), imageTestKey, newImageRequest(fluxModel, nil))
+		if bifrostErr != nil {
+			t.Fatalf("unexpected error: %v", bifrostErr.Error.Message)
+		}
+		if resp.ID != "" {
+			t.Errorf("expected no id, got %q", resp.ID)
+		}
+	})
+}
+
 // TestImageGeneration_RawRequestAndResponse covers the send-back-raw options the logging and
 // debugging paths rely on.
 func TestImageGeneration_RawRequestAndResponse(t *testing.T) {

@@ -1,6 +1,7 @@
 package openrouter
 
 import (
+	"regexp"
 	"strings"
 
 	providerUtils "github.com/maximhq/bifrost/core/providers/utils"
@@ -15,6 +16,9 @@ import (
 
 // openRouterImagesPath is the images endpoint, relative to the provider base URL.
 const openRouterImagesPath = "/v1/images"
+
+// openRouterGenerationIDHeader carries the id of the generation, which the response body omits.
+const openRouterGenerationIDHeader = "x-generation-id"
 
 // OpenRouterImageGenerationRequest is the body of POST /api/v1/images.
 type OpenRouterImageGenerationRequest struct {
@@ -98,7 +102,7 @@ func ToOpenRouterImageGenerationRequest(request *schemas.BifrostImageGenerationR
 
 	if params := request.Params; params != nil {
 		body.N = params.N
-		body.Size = params.Size
+		body.Size = openRouterImageSize(params.Size)
 		body.AspectRatio = params.AspectRatio
 		body.Quality = params.Quality
 		body.Background = params.Background
@@ -203,4 +207,43 @@ func imageFormatFromMediaType(mediaType string) string {
 	subtype, _, _ = strings.Cut(subtype, ";")
 	subtype, _, _ = strings.Cut(subtype, "+")
 	return strings.TrimSpace(subtype)
+}
+
+// openRouterImageSizePixels and openRouterImageSizeTier match the two spellings OpenRouter
+// documents for size: explicit pixels ("1024x1024") and a resolution tier ("512", "1K", "1.5K").
+var (
+	openRouterImageSizePixels = regexp.MustCompile(`(?i)^(\d+)x(\d+)$`)
+	openRouterImageSizeTier   = regexp.MustCompile(`(?i)^\d+(\.\d+)?k?$`)
+)
+
+// openRouterImageSize converts a Bifrost size to what OpenRouter's size field takes: a resolution
+// tier ("512", "1K", "2K", "4K", ...) or explicit pixels ("1024x1024"). Bifrost's "auto" has no
+// OpenRouter equivalent, so it is left out and the model picks its default. Tiers are upper-cased
+// and the pixel separator lower-cased to the documented spelling. Anything else is sent as given,
+// so OpenRouter reports a size the chosen model does not support.
+func openRouterImageSize(size *string) *string {
+	if size == nil {
+		return nil
+	}
+	value := strings.TrimSpace(*size)
+	switch {
+	case value == "" || strings.EqualFold(value, "auto"):
+		return nil
+	case openRouterImageSizePixels.MatchString(value):
+		value = strings.ToLower(value)
+	case openRouterImageSizeTier.MatchString(value):
+		value = strings.ToUpper(value)
+	}
+	return &value
+}
+
+// generationID returns the x-generation-id response header. Header names keep the casing the
+// transport gave them, so the lookup ignores case.
+func generationID(headers map[string]string) string {
+	for name, value := range headers {
+		if strings.EqualFold(name, openRouterGenerationIDHeader) {
+			return value
+		}
+	}
+	return ""
 }
