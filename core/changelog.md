@@ -1,3 +1,4 @@
+- feat: OpenRouter image generation through OpenRouter's images endpoint (FLUX, Seedream and other image-only models), with the billed cost carried on usage
 - feat: Responses API for OpenAI models on Vertex's openai publisher (GPT-6 and later): create, stream, retrieve, delete and compact
 - feat: virtual_key_id on the Warp config schema for callers with no user identity
 - fix: retry once with thinking.block_binding drop_block when a thinking block is refused as bound to a different conversation (Anthropic and Bedrock)
