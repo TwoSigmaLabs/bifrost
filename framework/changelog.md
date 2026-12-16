@@ -1,3 +1,4 @@
+- fix: datasheet - image cost reads a resolution-tier size ("512", "1K", "2K", "1.5K") as its square and trims and lowercases explicit sizes, so a per-pixel pricing row no longer bills such an image request at zero
 - feat: pgvector vector store backend
 - feat: group model rankings and the model histogram by model across providers (model_group_by)
 - feat: editable client name, client URL and logo URL for MCP OAuth Client ID Metadata Documents and dynamic client registration
